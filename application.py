@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
-from flask import Flask, request, jsonify, g, send_from_directory
+from flask import Flask, Response, request, jsonify, g, send_from_directory
 
 application = Flask(__name__)
 
@@ -270,18 +270,10 @@ def set_goal():
     return jsonify(goal=goal)
 
 
-# Saves a copy of all entries as a CSV file in S3
-@application.route("/backup", methods=["POST"])
-def backup():
-    if not S3_BUCKET:
-        return error("Backup works only on AWS, where S3_BUCKET is set")
-
-    text = io.StringIO()
-    writer = csv.writer(text)
-
+def write_entries(writer, entries):
     writer.writerow(["date", "type", "description", "category", "amount"])
 
-    for item in all_entries():
+    for item in entries:
         row = [
             item["date"],
             item["type"],
@@ -298,6 +290,18 @@ def backup():
             for v in row
         ])
 
+
+# Saves a copy of all entries as a CSV file in S3
+@application.route("/backup", methods=["POST"])
+def backup():
+    if not S3_BUCKET:
+        return error("Backup works only on AWS, where S3_BUCKET is set")
+
+    text = io.StringIO()
+    writer = csv.writer(text)
+
+    write_entries(writer, all_entries())
+
     key = f"exports/entries-{datetime.now():%Y%m%d-%H%M%S}.csv"
 
     boto3.client("s3").put_object(
@@ -308,6 +312,61 @@ def backup():
     )
 
     return jsonify(saved=key)
+
+
+def period_dates(period, chosen):
+    # First and last day of the week (Sunday to Saturday) or month
+    if period == "week":
+        start = chosen - timedelta(days=(chosen.weekday() + 1) % 7)
+        return start, start + timedelta(days=6)
+
+    start = chosen.replace(day=1)
+    next_month = (start + timedelta(days=32)).replace(day=1)
+    return start, next_month - timedelta(days=1)
+
+
+# Downloads the chosen week or month as a CSV report
+@application.route("/report")
+def report():
+    period = request.args.get("period")
+    chosen = to_date(request.args.get("date"))
+
+    if period not in ("week", "month"):
+        return error("Choose week or month")
+
+    if chosen is None:
+        return error("Choose a valid date")
+
+    start, end = period_dates(period, chosen)
+    shown = [
+        item for item in all_entries()
+        if start <= to_date(item["date"]) <= end
+    ]
+
+    if not DB_HOST:
+        return error("Report download works only on AWS, where Lambda is set up")
+
+    # The Lambda function builds the CSV file
+    response = boto3.client("lambda").invoke(
+        FunctionName="savings-journal-report",
+        Payload=json.dumps({
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "entries": shown
+        })
+    )
+
+    if "FunctionError" in response:
+        return error("The report function failed")
+
+    text = json.load(response["Payload"])["csv"]
+    name = f"savings-report-{start}-to-{end}.csv"
+
+    return Response(
+        text.encode("utf-8-sig"),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={name}"}
+    )
 
 
 # READ
@@ -328,14 +387,7 @@ def summary():
     goal = get_goal()
 
     # 3. Find the first and last day of the chosen period
-    if period == "week":
-        # The week runs from Sunday to Saturday
-        start = chosen - timedelta(days=(chosen.weekday() + 1) % 7)
-        end = start + timedelta(days=6)
-    else:
-        start = chosen.replace(day=1)
-        next_month = (start + timedelta(days=32)).replace(day=1)
-        end = next_month - timedelta(days=1)
+    start, end = period_dates(period, chosen)
 
     # 4. Keep the entries from that period and add them up
     shown = [

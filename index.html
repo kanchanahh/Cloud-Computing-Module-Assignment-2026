@@ -153,6 +153,7 @@ button.clay:hover{background:#fff1f2;border-color:var(--red)}
     <small id="goalText">Set a goal to see progress</small>
   </section>
 
+  <button onclick="downloadReport()" style="--i:var(--i-receipt)">Download report</button>
   <button class="plain" onclick="backup()" style="--i:var(--i-clip)">Back up to S3</button>
   <button class="clay" onclick="clearAll()">Clear everything</button>
 
@@ -265,6 +266,12 @@ button.clay:hover{background:#fff1f2;border-color:var(--red)}
       get("goal").value = "";
       resetForm();
       update();
+    }
+
+    // Downloads the week or month currently on screen
+    function downloadReport() {
+      const query = new URLSearchParams({ period: get("period").value, date: get("chosen").value || today });
+      window.location.href = "/report?" + query;
     }
 
     async function backup() {
