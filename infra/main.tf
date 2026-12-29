@@ -125,17 +125,10 @@ resource "aws_ecr_repository" "app" {
 }
 
 # ---------- File store ----------
-resource "aws_s3_bucket" "files" {
-  bucket        = "savings-journal-${data.aws_caller_identity.current.account_id}-${var.region}"
-  force_destroy = true
-}
-
-resource "aws_s3_bucket_public_access_block" "files" {
-  bucket                  = aws_s3_bucket.files.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+# The bucket is created with the AWS CLI, because Learner Lab blocks
+# a check that Terraform's S3 bucket resource always makes
+locals {
+  bucket_name = "savings-journal-${data.aws_caller_identity.current.account_id}-${var.region}"
 }
 
 # ---------- Database ----------
@@ -194,7 +187,7 @@ resource "aws_instance" "web" {
     db_user        = aws_db_instance.main.username
     db_pass        = var.db_password
     db_name        = aws_db_instance.main.db_name
-    s3_bucket      = aws_s3_bucket.files.bucket
+    s3_bucket      = local.bucket_name
     duckdns_domain = var.duckdns_domain
     duckdns_token  = var.duckdns_token
   })
